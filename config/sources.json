@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "device": "xiaomi-polaris",
+  "recovery": {
+    "url": "https://steamdeck-images.steamos.cloud/recovery/steamframe-oobe-repair-20260922.5153644-0.3.0.img.bz2",
+    "filename": "steamframe-oobe-repair-20260922.5153644-0.3.0.img.bz2",
+    "size": 4068109407,
+    "sha256": null,
+    "checksum_status": "No vendor checksum found in official recovery index; record local SHA-256 after download."
+  },
+  "pmaports": {
+    "url": "https://gitlab.nura.eco/postmarketOS/pmaports.git",
+    "commit": "86fd37f5fdd1892995514042d45a523c3bb11c00"
+  },
+  "kernel": {
+    "version": "7.2.8",
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.8.tar.xz",
+    "archive_sha256": "12e8d5a973d1ad7c5a5c69882e4022b131ed715db7003fdcd760ddf8c3e51941",
+    "patch": "kernel/polaris-7.2.8.patch",
+    "patch_sha256": "e0084d2036e6ccacff9b5fa418d58c0935b36d2cc706b4e900411a8aaa8ce911",
+    "config": "config/kernel-polaris.config",
+    "config_sha256": "7cae4152f890aaf86917caacde4cf7f4a7fe9e07358ab37bd6564832854d80ae",
+    "provenance": "Local MIX 2S ChromeOS kernel, including its panel, IOMMU, audio and orientation changes; SteamOS configuration added in an independent snapshot."
+  },
+  "sdm845_reference": {
+    "url": "https://gitlab.com/sdm845-mainline/linux.git",
+    "tag": "sdm845-7.3.7-r0",
+    "commit": null,
+    "archive_url": "https://gitlab.com/sdm845-mainline/linux/-/archive/sdm845-7.3.7-r0/linux-sdm845-7.3.7-r0.tar.bz2",
+    "archive_sha512": "abc1718edcc5d2f29f648128dffa11c2444244a02cd377329afc4f152ec45b2ffa1b7870a062ef891f580c740a2938e395e09235109aa177fdf60bef8da12adf",
+    "status": "Pinned by recipe SHA-512; polaris device package is archived, hardware validation pending."
+  },
+  "battery_driver": {
+    "source": "sdm845_reference",
+    "path": "drivers/power/supply/pmi8998_fg.c",
+    "adc_source": "kernel/drivers/iio/adc/qcom-spmi-rradc.c",
+    "board_extension": "kernel/polaris-battery.dts",
+    "build_script": "scripts/build_battery.sh",
+    "compat_patch": "kernel/pmi8998-steam-compat.patch",
+    "compat_patch_sha256": "d3464c641610fa5b125762b80769845f1e5937d7323b95644c335815972e468c"
+  }
+}

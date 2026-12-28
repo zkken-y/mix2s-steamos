@@ -1,0 +1,40 @@
+#!/usr/bin/python3
+"""Restart only Steam, retaining the working compositor and session environment."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+saved=Path('/run/polaris-steam-env')
+env=dict(item.decode().split('=',1) for item in saved.read_bytes().split(b'\0') if b'=' in item)
+env['HOME']='/home/steamos'
+env['USER']=env['LOGNAME']='steamos'
+previous=env.pop('POLARIS_ORIGINAL_LD_PRELOAD',None)
+if previous is not None:
+    if previous: env['LD_PRELOAD']=previous
+    else: env.pop('LD_PRELOAD',None)
+for attempt in range(125):
+    running=False
+    for entry in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            args=entry.read_bytes().split(b'\0')
+            if args[0].endswith(b'/steam') and b'-gamepadui' in args:
+                running=True
+                break
+        except (OSError,IndexError):
+            pass
+    if not running: break
+    time.sleep(.2)
+else:
+    raise SystemExit('The previous Steam client has not exited; refusing to launch a duplicate')
+
+def identity():
+    os.initgroups('steamos',1000)
+    os.setgid(1000)
+    os.setuid(1000)
+
+p=subprocess.Popen(['/usr/local/libexec/polaris-steam-client',*sys.argv[1:]],
+    env=env,cwd='/home/steamos',preexec_fn=identity,start_new_session=True,
+    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+print('Steam client launched:',p.pid)

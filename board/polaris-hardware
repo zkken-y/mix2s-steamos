@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+for light in /sys/class/backlight/*; do
+    [[ -r "$light/max_brightness" ]] || continue
+    echo "$(( $(cat "$light/max_brightness") / 2 ))" > "$light/brightness"
+    [[ ! -w "$light/bl_power" ]] || echo 0 > "$light/bl_power"
+done
+mkdir -p /run/polaris-rmtfs/boot /var/lib/tqftpserv /tmp/tqftpserv
+for name in modem_fs1 modem_fs2 modem_fsg modem_study modem_tunning; do
+    truncate -s 4194304 "/run/polaris-rmtfs/boot/$name"
+done
+truncate -s 131072 /run/polaris-rmtfs/boot/modem_fsc
+/usr/local/bin/polaris-rmtfs -o /run/polaris-rmtfs/boot >/run/polaris-rmtfs.log 2>&1 &
+/usr/local/bin/polaris-tqftpserv >/run/polaris-tftp.log 2>&1 &
+for remote in /sys/class/remoteproc/remoteproc*; do
+    [[ -r "$remote/name" && -r "$remote/state" ]] || continue
+    name=$(cat "$remote/name")
+    case "$name" in
+        adsp|17300000.remoteproc|4080000.remoteproc|mss)
+            if [[ $(cat "$remote/state") == offline ]]; then
+                echo start > "$remote/state" || true
+            fi
+            ;;
+    esac
+done
+wait

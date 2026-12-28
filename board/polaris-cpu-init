@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.2.8-polaris-steamos ]]
+modules=/usr/local/lib/modules/polaris-cpu
+# The interrupt provider must exist before the final interconnect provider
+# causes the built-in cpufreq driver to register its CPU policies.
+for name in socinfo lmh osm-l3; do
+    module=${name//-/_}
+    [[ -d /sys/module/$module ]] || /usr/bin/insmod "$modules/$name.ko"
+done
+echo 'Polaris CPU identification and frequency providers loaded'

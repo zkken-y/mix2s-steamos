@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.2.8-polaris-steamos ]]
+modules=/usr/local/lib/modules/polaris-battery
+for name in qcom-spmi-rradc pmi8998_fg; do
+    module=${name//-/_}
+    [[ -d /sys/module/$module ]] || /usr/bin/insmod "$modules/$name.ko"
+done
+echo 'Polaris PMIC ADC and fuel gauge loaded'

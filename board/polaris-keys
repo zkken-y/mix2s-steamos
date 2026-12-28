@@ -1,0 +1,87 @@
+#!/usr/bin/python3
+"""Handle the handset's power key without touching gamepad or keyboard input."""
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import time
+import dbus
+import fcntl
+
+EVENT=struct.Struct('llHHI')
+POWER=116
+held=None
+long_sent=False
+display_off=False
+brightness={}
+fds={}
+bus=dbus.SystemBus()
+inhibitor=bus.get_object('org.freedesktop.login1','/org/freedesktop/login1').Inhibit(
+    'handle-power-key','Polaris power keys','Short press controls the screen; long press opens the power menu',
+    'block',dbus_interface='org.freedesktop.login1.Manager').take()
+
+
+def backlights():
+    return list(Path('/sys/class/backlight').glob('*'))
+
+
+def toggle_display():
+    global display_off
+    for light in backlights():
+        if not display_off:
+            value=int((light/'brightness').read_text())
+            brightness[str(light)]=value or max(1,int((light/'max_brightness').read_text())//2)
+            (light/'brightness').write_text('0')
+            if (light/'bl_power').exists(): (light/'bl_power').write_text('4')
+        else:
+            if (light/'bl_power').exists(): (light/'bl_power').write_text('0')
+            (light/'brightness').write_text(str(brightness.get(str(light),int((light/'max_brightness').read_text())//2)))
+    display_off=not display_off
+    print('Screen off' if display_off else 'Screen on',flush=True)
+
+
+def power_menu():
+    subprocess.Popen(['/usr/local/libexec/polaris-power-menu'],stdin=subprocess.DEVNULL)
+
+def just_resumed():
+    try:
+        stamp=float(Path('/run/polaris-resumed').read_text())
+        return 0<=time.clock_gettime(time.CLOCK_BOOTTIME)-stamp<2
+    except (OSError,ValueError):
+        return False
+
+
+while True:
+    for event in Path('/sys/class/input').glob('event*'):
+        if event.name in fds.values(): continue
+        name=event/'device/name'
+        if not name.is_file() or name.read_text().strip()!='pm8941_pwrkey': continue
+        fd=os.open('/dev/input/'+event.name,os.O_RDONLY|os.O_NONBLOCK)
+        fcntl.ioctl(fd,0x40044590,1)  # EVIOCGRAB: this physical power key only.
+        fds[fd]=event.name
+        print('Power key handler ready',flush=True)
+    if not fds:
+        time.sleep(1)
+        continue
+    ready,_,_=select.select(list(fds),[],[],0.1)
+    for fd in ready:
+        try: data=os.read(fd,EVENT.size*16)
+        except OSError: continue
+        for i in range(0,len(data)-EVENT.size+1,EVENT.size):
+            _,_,kind,code,value=EVENT.unpack_from(data,i)
+            if kind!=1 or code!=POWER: continue
+            if just_resumed():
+                held=None
+                display_off=False
+                continue
+            if value==1:
+                held=time.monotonic()
+                long_sent=False
+            elif value==0:
+                if held is not None and not long_sent: toggle_display()
+                held=None
+    if held is not None and not long_sent and time.monotonic()-held>=1.5:
+        long_sent=True
+        if display_off: toggle_display()
+        power_menu()

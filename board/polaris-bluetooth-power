@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+bluetoothctl power on
+bluetoothctl pairable on
+bluetoothctl system-alias 'MIX 2S SteamOS'

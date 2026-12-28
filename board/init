@@ -1,0 +1,160 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run /sys/kernel/config /newroot
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=0755 tmpfs /run
+[ ! -r /build-epoch ] || date -u -s "@$(cat /build-epoch)" >/dev/null
+mount -t configfs configfs /sys/kernel/config
+echo 'MIX 2S SteamOS ARM: initramfs'
+charging=0
+case " $(cat /proc/cmdline) " in
+    *' androidboot.mode=charger '*) charging=1 ;;
+esac
+if [ "$charging" = 0 ]; then
+    printf '\033[2J\033[H\n  SteamOS on MIX 2S\n\n  Starting system...\n' >/dev/tty1 2>/dev/null || true
+else
+    for light in /sys/class/backlight/*; do
+        [ ! -w "$light/brightness" ] || echo 0 > "$light/brightness"
+    done
+fi
+read uptime rest </proc/uptime
+echo "$uptime initramfs_started" >/run/polaris-boot-timing
+if ! grep -aq 'xiaomi,polaris' /proc/device-tree/compatible; then
+    echo 'STOP: unexpected device tree'
+    sleep 10
+    /bin/reboot-bootloader
+fi
+g=/sys/kernel/config/usb_gadget/polaris
+mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" "$g/functions/acm.usb0"
+echo 0x0525 > "$g/idVendor"
+echo 0xa4a7 > "$g/idProduct"
+echo 0x0200 > "$g/bcdUSB"
+echo 0x02 > "$g/bDeviceClass"
+echo polaris-steamos > "$g/strings/0x409/serialnumber"
+echo Linux > "$g/strings/0x409/manufacturer"
+echo MIX2S-SteamOS > "$g/strings/0x409/product"
+echo ACM > "$g/configs/c.1/strings/0x409/configuration"
+echo 100 > "$g/configs/c.1/MaxPower"
+ln -s "$g/functions/acm.usb0" "$g/configs/c.1/acm.usb0"
+for attempt in $(seq 1 60); do
+    for controller in /sys/class/udc/*; do
+        [ -e "$controller" ] || continue
+        echo "${controller##*/}" > "$g/UDC"
+        break 2
+    done
+    sleep 1
+done
+if [ -c /dev/watchdog0 ]; then
+    /bin/busybox watchdog -t 5 -T 30 /dev/watchdog0
+fi
+if [ -c /dev/ttyGS0 ]; then
+    stty -F /dev/ttyGS0 raw -echo
+    : >/run/boot.log
+    (tail -f /run/boot.log >/dev/ttyGS0 2>/dev/null) &
+    exec >>/run/boot.log 2>&1
+fi
+status() {
+    echo 'STEAMOS phase=initramfs'
+    uname -r
+    echo "STEAMOS pagesize=$(getconf PAGESIZE 2>/dev/null || echo 4096-configured)"
+    for node in /dev/dri/* /dev/input/event*; do
+        [ -e "$node" ] && echo "STEAMOS node=$node"
+    done
+    for file in /sys/class/drm/card*-DSI-*/status /sys/class/backlight/*/brightness /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status; do
+        [ -r "$file" ] && echo "STEAMOS ${file#/sys/}=$(cat "$file")"
+    done
+    for part in /sys/class/block/*/uevent; do
+        grep -q '^PARTNAME=system$' "$part" 2>/dev/null || continue
+        echo 'STEAMOS system_partition_found'
+        grep -E '^(DEVNAME|PARTNAME)=' "$part"
+    done
+}
+status
+if grep -qw polaris.stage=system /proc/cmdline; then
+    rootdev=
+    for attempt in $(seq 1 40); do
+        for part in /sys/class/block/*/uevent; do
+            grep -q '^PARTNAME=system$' "$part" 2>/dev/null || continue
+            name=$(sed -n 's/^DEVNAME=//p' "$part")
+            case "$name" in sd[a-z][0-9]*) rootdev=/dev/$name ;; esac
+        done
+        [ -z "$rootdev" ] || break
+        sleep 1
+    done
+    if [ -n "$rootdev" ] && blkid "$rootdev" | grep -q 'LABEL="steamos-polaris"' && mount -t ext4 -o rw,noatime "$rootdev" /newroot; then
+        if [ -f /newroot/etc/polaris-steamos ] && [ -x /newroot/usr/lib/systemd/systemd ]; then
+            if [ -d /root-overlay ]; then
+                cp -a /root-overlay/. /newroot/
+                if [ -f /newroot/etc/polaris-home-enabled ]; then
+                    mask=/newroot/etc/systemd/system/home.mount
+                    if [ -L "$mask" ] && [ "$(readlink "$mask")" = /dev/null ]; then rm -f "$mask"; fi
+                fi
+                if [ -f /newroot/etc/steamos-oobe-image ]; then
+                    mkdir -p /newroot/var/lib/polaris
+                    if [ ! -f /newroot/var/lib/polaris/steamframe-oobe-image.original ]; then
+                        mv /newroot/etc/steamos-oobe-image /newroot/var/lib/polaris/steamframe-oobe-image.original
+                    else
+                        rm -f /newroot/etc/steamos-oobe-image
+                    fi
+                fi
+                sync -f /newroot
+                echo 'STEAMOS device overlay applied'
+            fi
+            echo 'STEAMOS switching to systemd'
+            read uptime rest </proc/uptime
+            echo "$uptime systemd_handoff" >>/run/polaris-boot-timing
+            mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run
+            mount --move /dev /newroot/dev
+            mount --move /proc /newroot/proc
+            mount --move /sys /newroot/sys
+            mount --move /run /newroot/run
+            if [ "$charging" = 1 ]; then
+                echo 'STEAMOS starting minimal charger target'
+                exec switch_root /newroot /usr/lib/systemd/systemd --unit=polaris-charge.target
+            fi
+            exec switch_root /newroot /usr/lib/systemd/systemd
+        fi
+        umount /newroot
+    fi
+    echo 'STEAMOS root unavailable; staying in rescue'
+fi
+if [ -x /armtest/usr/bin/bash ]; then
+    for directory in dev proc sys; do mount --bind "/$directory" "/armtest/$directory"; done
+    export LC_ALL=C XDG_RUNTIME_DIR=/tmp
+    VK_DRIVER_FILES=$(cat /armtest/etc/polaris-smoke-icd)
+    export VK_DRIVER_FILES VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+fi
+echo 'STEAMOS rescue ready; commands: STATUS DMESG ARMTEST VKTEST GSINFO BOOTLOADER'
+while :; do
+    while IFS= read -r request; do
+        case "$request" in
+            STATUS) status ;;
+            'TIME '*)
+                epoch=${request#TIME }
+                case "$epoch" in *[!0-9]*|'') continue ;; esac
+                [ "${#epoch}" = 10 ] && date -u -s "@$epoch" >/dev/null
+                ;;
+            DMESG) dmesg | tail -100 ;;
+            ARMTEST)
+                chroot /armtest /usr/bin/true
+                echo "STEAMOS native_true_exit=$?"
+                chroot /armtest /usr/bin/bash --noprofile --norc -c 'printf "STEAMOS_NATIVE_BASH_OK\n"'
+                echo "STEAMOS native_bash_exit=$?"
+                ;;
+            VKTEST)
+                VK_LOADER_DEBUG=error,warn chroot /armtest /usr/bin/vulkaninfo --summary
+                echo "STEAMOS vulkaninfo_exit=$?"
+                ;;
+            GSINFO)
+                chroot /armtest /usr/bin/gamescope --version
+                echo "STEAMOS gamescope_info_exit=$?"
+                ;;
+            BOOTLOADER) echo 'STEAMOS returning to bootloader'; /bin/reboot-bootloader ;;
+        esac
+    done </dev/ttyGS0
+    sleep 1
+done

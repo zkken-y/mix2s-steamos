@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""Capture a small, silent diagnostic image for checksum-verified transfer."""
+import argparse
+import gzip
+from pathlib import Path
+import subprocess
+
+p=argparse.ArgumentParser()
+p.add_argument('--full',action='store_true')
+args=p.parse_args()
+raw=subprocess.check_output(['/usr/local/bin/polaris-kms-capture'],timeout=5)
+magic,dimensions,maximum,data=raw.split(b'\n',3)
+w,h=map(int,dimensions.split())
+if magic!=b'P6' or maximum!=b'255' or len(data)!=w*h*3:
+    raise SystemExit('Invalid scanout capture')
+if not args.full:
+    out=bytearray()
+    for y in range(0,h,2):
+        for x in range(0,w,2):out.extend(data[(y*w+x)*3:(y*w+x)*3+3])
+    w//=2;h//=2;data=out
+image=gzip.compress(f'P6\n{w} {h}\n255\n'.encode()+data)
+Path('/run/polaris-thumb.gz').write_bytes(image)
+print('Snapshot bytes:',len(image))

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Backlight state only. Radio and GPU resume are validated separately.
+case "$1" in
+    pre)
+        for light in /sys/class/backlight/*; do
+            [ -r "$light/brightness" ] || continue
+            cat "$light/brightness" > /run/polaris-sleep-brightness
+            echo 0 > "$light/brightness"
+        done
+        ;;
+    post)
+        for light in /sys/class/backlight/*; do
+            [ -w "$light/brightness" ] || continue
+            [ ! -w "$light/bl_power" ] || echo 0 > "$light/bl_power"
+            [ ! -r /run/polaris-sleep-brightness ] || cat /run/polaris-sleep-brightness > "$light/brightness"
+        done
+        cut -d' ' -f1 /proc/uptime > /run/polaris-resumed
+        ;;
+esac

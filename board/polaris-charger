@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+"""Honor the bootloader's charger boot without starting the gaming session."""
+import fcntl
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import time
+
+event_format=struct.Struct('llHHi')
+for light in Path('/sys/class/backlight').glob('*'):
+    (light/'brightness').write_text('0')
+    if (light/'bl_power').exists(): (light/'bl_power').write_text('4')
+Path('/run/polaris-charger-mode').write_text('bootloader=charger\n')
+print('Charger boot: gaming session stopped; hold power to start SteamOS',flush=True)
+fd=None
+for attempt in range(100):
+    for node in Path('/sys/class/input').glob('event*'):
+        name=node/'device/name'
+        if name.is_file() and name.read_text().strip()=='pm8941_pwrkey':
+            fd=os.open('/dev/input/'+node.name,os.O_RDONLY|os.O_NONBLOCK)
+            break
+    if fd is not None: break
+    time.sleep(.1)
+if fd is None: raise SystemExit('Power key is unavailable')
+fcntl.ioctl(fd,0x40044590,1)
+held=None
+start=False
+power_removed=False
+seen_external_power=False
+disconnected_at=None
+online=Path('/sys/class/power_supply/pmi8998-charger/online')
+try:
+    while not start:
+        try:
+            external=online.read_text().strip()=='1'
+            if external:
+                seen_external_power=True
+                disconnected_at=None
+            elif seen_external_power:
+                if disconnected_at is None: disconnected_at=time.monotonic()
+                elif time.monotonic()-disconnected_at>=3:
+                    power_removed=True
+                    break
+        except OSError:
+            pass
+        ready,_,_=select.select([fd],[],[],1)
+        if not ready: continue
+        data=os.read(fd,event_format.size*16)
+        for offset in range(0,len(data)-event_format.size+1,event_format.size):
+            _,_,kind,code,value=event_format.unpack_from(data,offset)
+            if kind!=1 or code!=116: continue
+            if value==1: held=time.monotonic()
+            elif value==0:
+                start=held is not None and time.monotonic()-held>=1.5
+                held=None
+finally:
+    os.close(fd)
+Path('/run/polaris-charger-mode').unlink(missing_ok=True)
+if power_removed:
+    print('External power removed: shutting down charger mode',flush=True)
+    subprocess.run(['/usr/bin/systemctl','--no-block','poweroff'],check=True)
+    raise SystemExit(0)
+for light in Path('/sys/class/backlight').glob('*'):
+    if (light/'bl_power').exists(): (light/'bl_power').write_text('0')
+    (light/'brightness').write_text(str(int((light/'max_brightness').read_text())//2))
+print('Power key requested the normal gaming session',flush=True)
+subprocess.run(['/usr/bin/systemctl','--no-block','isolate','graphical.target'],check=True)

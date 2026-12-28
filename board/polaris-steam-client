@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+steamroot="$HOME/.local/share/Steam"
+runtime=steamrtarm64
+[[ -x "$steamroot/$runtime/steam" ]] || runtime=linuxarm64
+[[ -x "$steamroot/$runtime/steam" ]]
+mkdir -p "$HOME/.steam" "$steamroot/logs"
+ln -sTfn "$steamroot" "$HOME/.steam/root"
+ln -sTfn "$steamroot" "$HOME/.steam/steam"
+for pair in sdk32:linux32 sdk64:linux64 sdkarm64:linuxarm64 binarm64:steamrtarm64 bin32:ubuntu12_32 bin64:ubuntu12_64; do
+    ln -sTfn "$steamroot/${pair#*:}" "$HOME/.steam/${pair%%:*}"
+done
+export LD_LIBRARY_PATH="$steamroot/$runtime"
+export STEAM_RUNTIME="$steamroot/ubuntu12_32/steam-runtime"
+export STEAM_CEF_USE_AUTOMATIC_PROXY=0
+export STEAM_ENABLE_VOLUME_HANDLER=1
+backend=opengl
+[[ ! -f /etc/polaris-cef-backend ]] || read -r backend </etc/polaris-cef-backend
+cef_args=()
+case "$backend" in
+    vulkan) cef_args=(-cef-use-vulkan) ;;
+    opengl) export MESA_LOADER_DRIVER_OVERRIDE=zink ;;
+    software) cef_args=(-cef-disable-gpu) ;;
+    *) printf 'Unsupported CEF backend: %s\n' "$backend" >&2; exit 1 ;;
+esac
+export XDG_DESKTOP_PORTAL_DIR=/usr/share/xdg-desktop-portal/gamescope-portals
+# D-Bus-activated UI helpers need the display created by Gamescope, rather
+# than the empty display environment inherited from SDDM's user manager.
+session_vars=(DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DESKTOP_PORTAL_DIR)
+for name in WAYLAND_DISPLAY GAMESCOPE_WAYLAND_DISPLAY STEAM_MULTIPLE_XWAYLANDS STEAM_GAME_DISPLAY_0 STEAM_GAME_DISPLAY_1; do
+    [[ ! -v "$name" ]] || session_vars+=("$name")
+done
+dbus-update-activation-environment --systemd "${session_vars[@]}" 2>>"$steamroot/logs/polaris-steam.log" || true
+bootstrap_args=()
+network_state=$(LC_ALL=C timeout 2 nmcli -t -f STATE general 2>/dev/null || true)
+if [[ "$network_state" != connected* ]]; then
+    # Use the installed client while offline. Its native periodic update
+    # checker still runs after launch; do not wait for failed HTTP retries.
+    bootstrap_args=(-nobootstrapperupdate)
+fi
+# NetworkManager reconnects independently; show the client while that happens.
+if [[ -r /proc/uptime ]]; then
+    read -r uptime rest </proc/uptime
+    printf '%s steam_client_exec\n' "$uptime" >>/run/user/1000/polaris-boot-timing
+fi
+cd "$steamroot"
+if [[ -x /usr/local/bin/polaris-startup ]]; then
+    SDL_VIDEODRIVER=x11 /usr/local/bin/polaris-startup "$steamroot/logs/webhelper.txt" >>"$steamroot/logs/polaris-startup.log" 2>&1 &
+fi
+if [[ -f /usr/local/lib/libpolaris-cpuinfo.so && -r /sys/devices/soc0/soc_id ]] &&
+   [[ $(cat /sys/devices/soc0/soc_id) == 321 ]]; then
+    export POLARIS_ORIGINAL_LD_PRELOAD=${LD_PRELOAD-}
+    export LD_PRELOAD=/usr/local/lib/libpolaris-cpuinfo.so${LD_PRELOAD:+:$LD_PRELOAD}
+fi
+exec "$steamroot/$runtime/steam" -gamepadui -steamdeck -steamos3 "${cef_args[@]}" "${bootstrap_args[@]}" "$@" >>"$steamroot/logs/polaris-steam.log" 2>&1

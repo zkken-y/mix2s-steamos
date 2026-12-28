@@ -1,0 +1,58 @@
+#!/bin/bash
+set -u
+port=/dev/ttyGS0
+stty -F "$port" raw -echo
+exec <"$port" >"$port" 2>&1
+echo 'STEAMOS phase=systemd maintenance_ready'
+active=
+while IFS= read -r command; do
+    case "$command" in
+        'RUN '*)
+            read -r verb token request payload <<< "$command"
+            if [[ -r /etc/polaris-maintenance-key && "$token" == "$(cat /etc/polaris-maintenance-key)" && "$request" =~ ^[a-f0-9]{32}$ && "$payload" =~ ^[A-Za-z0-9+/=]+$ && ${#payload} -le 131072 ]]; then
+                if [[ -n "$active" ]] && kill -0 "$active" 2>/dev/null; then
+                    echo "POLARIS_COMMAND_DONE $request 125"
+                    continue
+                fi
+                script=$(mktemp /run/polaris-command.XXXXXX)
+                if printf '%s' "$payload" | base64 -d >"$script"; then
+                    # Keep the command reader available for recovery requests even
+                    # if a kernel-facing diagnostic gets stuck in a system call.
+                    (
+                        timeout --signal=TERM --kill-after=5 75 /bin/bash "$script" </dev/null
+                        result=$?
+                        rm -f "$script"
+                        echo "POLARIS_COMMAND_DONE $request $result"
+                    ) &
+                    active=$!
+                else
+                    rm -f "$script"
+                    echo "POLARIS_COMMAND_DONE $request 126"
+                fi
+            else
+                echo 'POLARIS_COMMAND_REJECTED'
+            fi
+            ;;
+        'TIME '*)
+            epoch=${command#TIME }
+            [[ "$epoch" =~ ^[0-9]{10}$ ]] && date -u -s "@$epoch" >/dev/null
+            ;;
+        STATUS)
+            echo 'STEAMOS phase=systemd'
+            uname -r
+            systemctl is-active multi-user.target graphical.target display-manager.service NetworkManager.service
+            systemctl --failed --no-pager
+            df -h /
+            ;;
+        DMESG) dmesg | tail -80 ;;
+        JOURNAL) journalctl -b -n 80 --no-pager -o short-monotonic ;;
+        STEAMLOG)
+            tail -60 /home/steamos/.local/state/polaris/gamescope.log 2>/dev/null
+            tail -60 /home/steamos/.local/share/Steam/logs/polaris-steam.log 2>/dev/null
+            ;;
+        VKTEST) vulkaninfo --summary ;;
+        GSINFO) gamescope --version ;;
+        RESTARTUI) systemctl restart display-manager.service ;;
+        BOOTLOADER) /usr/local/bin/polaris-reboot-bootloader ;;
+    esac
+done

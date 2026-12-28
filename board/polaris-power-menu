@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+home='/home/steamos'
+env=os.environ.copy()
+env.update(HOME=home,USER='steamos',LOGNAME='steamos',DISPLAY=':0',
+           XDG_RUNTIME_DIR='/run/user/1000',
+           DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus')
+identity=dict(env=env,user=1000,group=1000,extra_groups=os.getgrouplist('steamos',1000))
+log=Path(home+'/.local/share/Steam/logs/webhelper.txt')
+states=re.findall(r'MainMenu[^\n]*WasHidden ([01])',log.read_text(errors='replace'))
+if not states or states[-1]!='0':
+    subprocess.run(['/usr/local/bin/polaris-x11-test','menu'],**identity,check=True,timeout=3)
+time.sleep(1)
+# Activate Steam's own Power entry in the fixed 1440x720 session canvas.
+subprocess.run(['/usr/local/bin/polaris-x11-test','click','100','526'],
+               **identity,check=True,timeout=3)

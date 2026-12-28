@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+export XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_TYPE=x11
+export XCURSOR_THEME=steam
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json
+export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+export STEAM_RUNTIME_LOGGER=0
+mkdir -p "$HOME/.local/state/polaris"
+client=/usr/local/libexec/polaris-steam-client
+if [[ -f /var/lib/polaris/demo-mode && -x /usr/local/bin/polaris-paddle ]]; then
+    client=/usr/local/bin/polaris-paddle
+fi
+exec gamescope --backend drm -e --keep-alive -w 1440 -h 720 -W 2160 -H 1080 \
+    --force-orientation right --default-touch-mode 4 --hide-cursor-delay 3000 \
+    -- "$client" >>"$HOME/.local/state/polaris/gamescope.log" 2>&1

@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+"""Keep saved Wi-Fi profiles usable across the SDM845's changing boot MAC."""
+import subprocess
+
+rows=subprocess.check_output(['nmcli','-t','-f','UUID,TYPE','connection','show'],text=True,timeout=4).splitlines()
+count=0
+for row in rows:
+    uuid, kind=row.split(':',1)
+    if kind not in ('802-11-wireless','wifi'):
+        continue
+    subprocess.run(['nmcli','connection','modify',uuid,
+                    'connection.autoconnect','yes','connection.interface-name','wlan0',
+                    '802-11-wireless.mac-address','','802-11-wireless.cloned-mac-address','stable'],
+                   check=True,capture_output=True,timeout=4)
+    count+=1
+print('Prepared saved Wi-Fi profiles:',count)
+# NetworkManager activates an available saved profile when wlan0 appears.

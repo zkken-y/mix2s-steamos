@@ -1,0 +1,17 @@
+/downloads/
+/tools/
+/build/
+/vendor/
+/reports/
+/docs/DEVICE-STATUS.md
+/PLAN.md
+/config/kernel-local-baseline.config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+__pycache__/
+*.pyc
