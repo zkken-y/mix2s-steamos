@@ -30,6 +30,8 @@ python3 scripts/package_first_install.py
 
 打包脚本只将 Git 跟踪的源码放入源码快照，因此新增源码需要先加入 Git。输出位于 `build/first-install/`。初始构建拒绝覆盖已存在的工作镜像，重建时应保留旧输出并使用新的 `MIX2S_WORK` 工作目录。
 
+压缩中断后，可使用 `python3 scripts/package_first_install.py --reuse-stage` 复用已生成清单的暂存目录。工具会在流式压缩时重新计算镜像哈希并与原清单比较；旧的临时压缩文件会保留，已完成的 ZIP 不会覆盖。
+
 公开启动镜像使用独立 initramfs，不含开发测试载荷、维护密钥或共享 USB 维护服务。根镜像从登录前的离线底座复制，清除用户配置、账号缓存、网络与蓝牙状态、主机身份和日志，并运行独立隐私检查。首次启动不预设 Steam 登录状态。
 
 ## 限制

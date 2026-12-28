@@ -1,8 +1,10 @@
 import importlib.util
+import hashlib
 from pathlib import Path
 import struct
 import tempfile
 import unittest
+import zipfile
 
 
 def load(name):
@@ -13,7 +15,8 @@ def load(name):
 
 
 audit = load('audit_public_image').audit
-sparse_capacity = load('package_first_install').sparse_capacity
+package = load('package_first_install')
+sparse_capacity = package.sparse_capacity
 
 
 class PublicImageTests(unittest.TestCase):
@@ -67,6 +70,18 @@ class PublicImageTests(unittest.TestCase):
         path.write_bytes(data[:-1])
         with self.assertRaises(ValueError):
             sparse_capacity(path)
+
+    def test_streaming_archive_preserves_payload_and_hash(self):
+        source = Path(self.temp.name) / 'payload'
+        data = b'public-image-payload\0' * 100000
+        source.write_bytes(data)
+        target = Path(self.temp.name) / 'package.zip'
+        with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
+            result = package.archive_file(archive, source, 'folder/payload')
+        self.assertEqual(result, {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+        with zipfile.ZipFile(target) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read('folder/payload'), data)
 
 
 if __name__ == '__main__':
