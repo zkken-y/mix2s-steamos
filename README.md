@@ -34,7 +34,9 @@
 
 需要已解锁 Bootloader 的 MIX 2S、可用的 Fastboot / Recovery，以及本机分区备份。
 
-默认根文件系统镜像为 **14 GiB**，要求 system 分区具备相应容量，不能直接用于未扩容的默认布局。userdata 迁移脚本也包含固定容量约束，其他容量或分区布局需要先调整配置。项目不会自动重分区。
+首次安装的 Fastboot 线刷包采用 **userdata-root** 布局：系统与 `/home` 共用 userdata，首次开机自动扩展文件系统，保留原来的 system、vendor、Recovery 和 GPT。安装会清空 userdata；无需预先扩容 system。安装方法见 [首次安装说明](docs/FIRST-INSTALL.md)。这一新安装路径仍为预览版，原厂布局的实机兼容性尚待验证。
+
+开发用旧版 system-root 镜像为 **14 GiB**，要求 system 分区具备相应容量，不能直接用于未扩容的默认布局。旧版 userdata 迁移脚本也包含固定容量约束。首次安装包不使用该迁移脚本，项目不会自动重分区。
 
 安装脚本要求本机生成的备份资料、设备信息和镜像校验值。`Install-VerifiedBoot.ps1` 还限制可安装的内核与设备树载荷；更改源码后需要自行审查并维护允许列表。
 

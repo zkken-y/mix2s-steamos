@@ -11,8 +11,16 @@ mount -t tmpfs -o mode=0755 tmpfs /run
 mount -t configfs configfs /sys/kernel/config
 echo 'MIX 2S SteamOS ARM: initramfs'
 charging=0
+public=0
+rootpart=system
 case " $(cat /proc/cmdline) " in
     *' androidboot.mode=charger '*) charging=1 ;;
+esac
+case " $(cat /proc/cmdline) " in
+    *' polaris.public=1 '*) public=1 ;;
+esac
+case " $(cat /proc/cmdline) " in
+    *' polaris.root=userdata '*) rootpart=userdata ;;
 esac
 if [ "$charging" = 0 ]; then
     printf '\033[2J\033[H\n  SteamOS on MIX 2S\n\n  Starting system...\n' >/dev/tty1 2>/dev/null || true
@@ -28,6 +36,7 @@ if ! grep -aq 'xiaomi,polaris' /proc/device-tree/compatible; then
     sleep 10
     /bin/reboot-bootloader
 fi
+if [ "$public" = 0 ]; then
 g=/sys/kernel/config/usb_gadget/polaris
 mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" "$g/functions/acm.usb0"
 echo 0x0525 > "$g/idVendor"
@@ -48,6 +57,7 @@ for attempt in $(seq 1 60); do
     done
     sleep 1
 done
+fi
 if [ -c /dev/watchdog0 ]; then
     /bin/busybox watchdog -t 5 -T 30 /dev/watchdog0
 fi
@@ -78,7 +88,7 @@ if grep -qw polaris.stage=system /proc/cmdline; then
     rootdev=
     for attempt in $(seq 1 40); do
         for part in /sys/class/block/*/uevent; do
-            grep -q '^PARTNAME=system$' "$part" 2>/dev/null || continue
+            grep -q "^PARTNAME=$rootpart$" "$part" 2>/dev/null || continue
             name=$(sed -n 's/^DEVNAME=//p' "$part")
             case "$name" in sd[a-z][0-9]*) rootdev=/dev/$name ;; esac
         done
@@ -129,6 +139,10 @@ if [ -x /armtest/usr/bin/bash ]; then
     export VK_DRIVER_FILES VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 fi
 echo 'STEAMOS rescue ready; commands: STATUS DMESG ARMTEST VKTEST GSINFO BOOTLOADER'
+if [ "$public" = 1 ]; then
+    echo 'Root filesystem unavailable. Return to Fastboot with Power + Volume Down.' >/dev/tty1
+    while :; do sleep 60; done
+fi
 while :; do
     while IFS= read -r request; do
         case "$request" in

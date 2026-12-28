@@ -3,6 +3,7 @@
 /build/
 /vendor/
 /reports/
+/installer/backups/
 /docs/DEVICE-STATUS.md
 /PLAN.md
 /config/kernel-local-baseline.config

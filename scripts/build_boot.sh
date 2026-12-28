@@ -2,7 +2,8 @@
 set -euo pipefail
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=${MIX2S_WORK:-$HOME/mix2s-steamos-work}
-tree="$work/initramfs-steamos"
+tree=${MIX2S_INITRAMFS_DIR:-$work/initramfs-steamos}
+public=${MIX2S_PUBLIC:-0}
 kernel=${MIX2S_KERNEL_OUT:-$project/build/kernel}
 output=${MIX2S_BOOT_OUT:-$project/build/boot}
 [[ -f "$kernel/Image.gz" && -f "$kernel/sdm845-xiaomi-polaris.dtb" ]]
@@ -10,7 +11,7 @@ mkdir -p "$tree"/{bin,sbin,dev,proc,sys,run,tmp,newroot,lib/firmware} "$output"
 cp "$work/original-initramfs/bin/busybox" "$tree/bin/busybox"
 ln -sfn busybox "$tree/bin/sh"
 cp -a "$work/original-initramfs/lib/firmware/." "$tree/lib/firmware/"
-if [[ -f "$work/arm-smoke/manifest.json" ]]; then
+if [[ "$public" != 1 && -f "$work/arm-smoke/manifest.json" ]]; then
     mkdir -p "$tree/armtest"
     cp -a "$work/arm-smoke/." "$tree/armtest/"
 fi
@@ -33,6 +34,9 @@ if [[ -f "$project/build/hardware/libpolaris-cpuinfo.so" ]]; then
     install -m755 "$project/build/hardware/libpolaris-cpuinfo.so" "$tree/root-overlay/usr/local/lib/"
 fi
 extra_cmdline=
+if [[ "$public" == 1 ]]; then
+    extra_cmdline+=' polaris.public=1 polaris.root=userdata'
+fi
 if [[ ${MIX2S_BATTERY_MODULES:-0} == 1 ]]; then
     extra_cmdline+=" polaris.battery=1"
     mkdir -p "$tree/root-overlay/usr/local/lib/modules/polaris-battery"
@@ -116,15 +120,19 @@ if [[ -f "$project/build/hardware/polaris-rmtfs" && -f "$project/build/hardware/
     install -m755 "$project/build/hardware/polaris-rmtfs" "$tree/root-overlay/usr/local/bin/"
     install -m755 "$project/build/hardware/libqrtr.so.1" "$tree/root-overlay/usr/lib/libqrtr.so.1.0"
 fi
-python3 - "$project/reports/private/maintenance-token" "$tree/root-overlay/etc/polaris-maintenance-key" "$tree/root-overlay" <<'PY'
+python3 - "$project/reports/private/maintenance-token" "$tree/root-overlay/etc/polaris-maintenance-key" "$tree/root-overlay" "$public" <<'PY'
 import pathlib, secrets, sys
-key, output, overlay = map(pathlib.Path, sys.argv[1:])
-if not key.exists():
+key, output, overlay = map(pathlib.Path, sys.argv[1:4])
+public = sys.argv[4] == '1'
+if not public and not key.exists():
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text(secrets.token_hex(32)+'\n')
     key.chmod(0o600)
-output.write_text(key.read_text())
-output.chmod(0o600)
+if not public:
+    output.write_text(key.read_text())
+    output.chmod(0o600)
+elif output.exists():
+    output.unlink()
 units = overlay/'etc/systemd/system'
 units.mkdir(parents=True, exist_ok=True)
 masked = ('etc.mount', 'home.mount', 'efi.mount', 'esp.mount', 'root.mount', 'srv.mount',
@@ -158,6 +166,10 @@ want = units/'sysinit.target.wants/polaris-maintenance.service'
 want.parent.mkdir(parents=True, exist_ok=True)
 if want.is_symlink() or want.exists(): want.unlink()
 want.symlink_to('../polaris-maintenance.service')
+if public:
+    maintenance = units/'polaris-maintenance.service'
+    maintenance.unlink()
+    maintenance.symlink_to('/dev/null')
 (overlay/'etc/systemd/zram-generator.conf').write_text('# Disabled until the matching kernel has been verified on hardware.\n')
 (overlay/'etc/polaris-system-update-status').write_text('MIX 2S port: official Frame A/B system updater is not supported. Steam client updates remain enabled.\n')
 (units/'polaris-charge.target').write_text('''[Unit]
